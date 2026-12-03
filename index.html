@@ -282,4 +282,92 @@ header{flex:none}header h1{margin:0}.graphicdock{min-height:76px;padding:3px 22p
 @media(max-width:700px){main{height:auto;min-height:100dvh;padding:8px;gap:6px}.graphicdock{gap:8px;padding:3px 10px;min-height:70px}.source{width:52px;height:60px}#equalGroupsVisible{margin-left:0;padding:7px;font-size:13px}.workspace{min-height:560px}#scene{min-height:440px}header h1{font-size:19px}header small{font-size:9px}}
 `;document.head.append(roomStyle);
 document.title='Equation Balance · v2.6.1';document.querySelector('header small').textContent='BALANCE STUDIO · v2.6.1';
+</script><script>
+// Equation Balance 2.7: quantities and student-controlled physical division.
+'use strict';
+let quantityContext=null,objectGesture=null,physicalGroups=null,groupHits=[];
+const interactionStyle=document.createElement('style');
+interactionStyle.textContent=`
+#quantityPicker{position:fixed;z-index:40;width:260px;max-width:calc(100vw - 20px);padding:15px;background:#f8fbff;border:1px solid #a7bedb;border-radius:16px;box-shadow:0 12px 40px #243e6538}
+#quantityPicker h2{font-size:17px;margin:0 0 10px}#quantityPicker label{display:block;font-size:13px}#quantityCount{width:90px;font-size:24px;margin:8px 0}#quantityPicker p{font-size:12px;line-height:1.4;margin:4px 0 10px}#quantityDrag{background:#246dd1;color:white;display:block;width:100%;touch-action:none;cursor:grab}#quantityError{color:#a13d25;min-height:16px}#quantityClose{float:right;padding:2px 7px}#groupActions{flex:none;padding:8px 12px;text-align:center;background:#eef4ff;border-block:1px solid #d3dff0}#groupActions p{margin:3px 0 8px;font-size:14px}#groupChoices{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;margin-bottom:8px}#groupChoices button{padding:5px 8px;font-size:13px}#groupChoices button[aria-pressed=true]{background:#dceddf;border-color:#70a881}#groupReturn{background:#246dd1;color:white}#groupActions>button{margin:0 4px}#groupActions:focus{outline:none}.gesturehint{display:block!important;min-height:17px;font-size:12px;margin:0}.graphicdock{position:static;inset:auto;transform:none;align-self:stretch;width:100%;max-width:100%;min-width:0;flex-wrap:wrap;justify-content:center}
+@media(max-width:700px){#groupActions p{font-size:12px}#groupChoices button{font-size:12px}.gesturehint{font-size:11px}}
+`;
+document.head.append(interactionStyle);
+const quantityPicker=document.createElement('section');quantityPicker.id='quantityPicker';quantityPicker.hidden=true;quantityPicker.setAttribute('role','dialog');quantityPicker.setAttribute('aria-labelledby','quantityTitle');quantityPicker.innerHTML='<button id="quantityClose" aria-label="Close quantity chooser">×</button><h2 id="quantityTitle">How many?</h2><label for="quantityCount">Number of objects</label><input id="quantityCount" type="number" min="1" step="1" value="1"><p id="quantityDescription"></p><p id="quantityError" role="alert"></p><button id="quantityDrag">Drag this quantity</button>';
+document.body.append(quantityPicker);
+const groupActions=document.createElement('section');groupActions.id='groupActions';groupActions.hidden=true;groupActions.tabIndex=-1;groupActions.setAttribute('aria-label','Equal group choices');groupActions.innerHTML='<p id="groupInstruction" role="status"></p><div id="groupChoices"></div><button id="groupReturn" disabled>Return marked groups</button><button id="groupCancel">Cancel split</button>';
+$('equation').after(groupActions);
+const objectName=(type,sign,n)=>type==='x'?(n===1?'x box':'x boxes'):sign>0?(n===1?'weight':'weights'):(n===1?'balloon':'balloons');
+function closeQuantity(){quantityContext=null;quantityPicker.hidden=true;}
+$('quantityClose').onclick=closeQuantity;
+function quantityNumber(){const n=Number($('quantityCount').value),max=quantityContext?.max||0;if(!Number.isInteger(n)||n<1||n>max){$('quantityError').textContent='Choose a whole number from 1 to '+max+'.';return null}return n}
+function openQuantity(context,e){stopSource();stopPartial();objectGesture=null;simpleSource=null;drag=null;ghost?.remove();ghost=null;quantityContext=context;quantityPicker.hidden=false;$('quantityCount').max=context.max;$('quantityCount').value=context.n||1;$('quantityError').textContent='';$('quantityDescription').textContent=context.side===undefined?'Drag this stack onto either pan.':'Drag this many '+objectName(context.type,context.sign,2)+' off the pan to return them as singles.';$('quantityDrag').textContent='Drag '+$('quantityCount').value+' '+objectName(context.type,context.sign,Number($('quantityCount').value));quantityPicker.style.left=Math.max(10,Math.min(innerWidth-270,e.clientX-90))+'px';quantityPicker.style.top=Math.max(10,Math.min(innerHeight-245,e.clientY+10))+'px';$('quantityCount').focus();$('quantityCount').select();}
+$('quantityCount').oninput=()=>{const n=quantityNumber();if(n){$('quantityError').textContent='';$('quantityDrag').textContent='Drag '+n+' '+objectName(quantityContext.type,quantityContext.sign,n)}};
+let quantityDragging=false;
+$('quantityDrag').onpointerdown=e=>{if(e.button!==0||busy||!quantityContext)return;let n=quantityNumber();if(!n)return;e.preventDefault();const q=quantityContext;quantityDragging=true;$('quantityDrag').setPointerCapture(e.pointerId);if(q.side===undefined){heldType=q.type;poolSign=q.sign;held=n;update();createGhost(carriedTokens())}else{selected=new Set(sides[q.side].filter(t=>t.type===q.type&&t.sign===q.sign).slice(0,n).map(t=>t.id));drag={...point(e),side:q.side,id:[...selected][0],moved:true,aggregate:true};createGhost(sides[q.side].filter(t=>selected.has(t.id)));update()}ghost.style.left=e.clientX-70+'px';ghost.style.top=e.clientY-80+'px';};
+$('quantityDrag').onpointermove=e=>{if(quantityDragging&&ghost){ghost.style.left=e.clientX-70+'px';ghost.style.top=e.clientY-80+'px'}};
+const finishCanvasDrag=canvas.onpointerup;
+$('quantityDrag').onpointerup=e=>{if(!quantityDragging)return;quantityDragging=false;const panQuantity=quantityContext?.side!==undefined;if(panQuantity)finishCanvasDrag(e);else dropPool(e);closeQuantity();};
+$('quantityDrag').onpointercancel=()=>{quantityDragging=false;abortDrag();closeQuantity()};
+document.addEventListener('pointerdown',e=>{if(!quantityPicker.hidden&&!quantityPicker.contains(e.target)&&!quantityDragging)closeQuantity()});
+function stopObjectGesture(){if(objectGesture)clearTimeout(objectGesture.timer);objectGesture=null;}
+// Short clicks collect one; a long press opens an exact quantity, without repetition.
+for(const [id,type,sign] of [['xSource','x',1],['weightSource','unit',1],['balloonSource','unit',-1]]){
+ const b=$(id);b.setAttribute('aria-label',objectName(type,sign,1)+': click to collect one, right-click to return one, hold to choose a quantity');
+ b.onpointerdown=e=>{if(busy||![0,2].includes(e.button))return;e.preventDefault();closeQuantity();stopSource();stopObjectGesture();if(e.button===2){if(heldType===type&&poolSign===sign)accumulate(-1);return}b.setPointerCapture(e.pointerId);const g={source:true,type,sign,x:e.clientX,y:e.clientY,moved:false};objectGesture=g;g.timer=setTimeout(()=>{if(objectGesture===g&&!g.moved)openQuantity({type,sign,max:type==='x'?8:500,n:heldType===type&&poolSign===sign?held||1:1},e)},550)};
+ b.onpointermove=e=>{const g=objectGesture;if(!g?.source)return;if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>7){clearTimeout(g.timer);if(!g.moved){g.moved=true;if(heldType!==type||poolSign!==sign)held=0;heldType=type;poolSign=sign;if(!held)held=1;update()}movePoolGhost(e)}};
+ b.onpointerup=e=>{const g=objectGesture;if(!g?.source)return;stopObjectGesture();if(g.moved)dropPool(e);else{if(heldType!==type||poolSign!==sign)held=0;heldType=type;poolSign=sign;denom=pickupAmount=1;accumulate(1)}};
+ b.onpointercancel=()=>{stopObjectGesture();abortDrag()};b.oncontextmenu=e=>e.preventDefault();
+}
+const existingPanDown=canvas.onpointerdown,existingPanMove=canvas.onpointermove;
+canvas.onpointerdown=e=>{
+ if(physicalGroups){if(physicalGroups.phase==='choose'&&e.button===0){const p=point(e),h=groupHits.find(r=>p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h);if(h)choosePhysicalGroup(h.index)}return}
+ if(busy||![0,2].includes(e.button))return;const p=point(e),h=at(p);if(!h){existingPanDown(e);return}e.preventDefault();canvas.setPointerCapture(e.pointerId);const t=sides[h.side].find(t=>h.ids.includes(t.id));if(!t)return;
+ if(e.button===2){selected=new Set([t.id]);removeSelected();return}
+ const g={source:false,h,t,x:e.clientX,y:e.clientY,moved:false};objectGesture=g;g.timer=setTimeout(()=>{if(objectGesture===g&&!g.moved)openQuantity({side:h.side,type:t.type,sign:t.sign,max:sides[h.side].filter(v=>v.type===t.type&&v.sign===t.sign).length},e)},550);
+};
+canvas.onpointermove=e=>{const g=objectGesture;if(!g||g.source){existingPanMove(e);return}if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>7){clearTimeout(g.timer);if(!g.moved){g.moved=true;if(!selected.has(g.t.id))selected=new Set([g.t.id]);drag={...point({clientX:g.x,clientY:g.y}),id:g.t.id,side:g.h.side,moved:true,aggregate:true};createGhost(sides[g.h.side].filter(t=>selected.has(t.id)));update()}if(ghost){ghost.style.left=e.clientX-45+'px';ghost.style.top=e.clientY-65+'px'}}};
+canvas.onpointerup=e=>{const g=objectGesture;if(!g||g.source){finishCanvasDrag(e);return}stopObjectGesture();if(g.moved){finishCanvasDrag(e);return}const after=copy();after[g.h.side].push(obj(g.t.sign,1,g.t.type));try{checkLimits(after);const before=copy();sides=after;commit(before,'Add one '+objectName(g.t.type,g.t.sign,1)+' to the '+(g.h.side?'right':'left')+' pan.')}catch(error){message(error.message)}};
+canvas.onpointercancel=()=>{stopObjectGesture();abortDrag()};
+// One closed, opaque box renderer is shared by the tray, pans, and drag previews.
+const artworkSprite=sprite;
+sprite=function(kind,x,y,w,c=ctx,alpha=1){
+ const h=artworkSprite(kind,x,y,w,c,alpha);if(kind!=='box')return h;
+ // Preserve the original blue box and its x; cover only its open top.
+ c.save();c.globalAlpha*=alpha;c.translate(x-w/2,y-h);c.scale(w,h);
+ const lid=c.createLinearGradient(0,0,0,.24);lid.addColorStop(0,'#718cfb');lid.addColorStop(.55,'#4866df');lid.addColorStop(1,'#304bbc');
+ c.fillStyle=lid;c.strokeStyle='#8da3ff';c.lineWidth=.012;c.lineJoin='round';
+ c.beginPath();c.moveTo(.12,.005);c.quadraticCurveTo(.5,-.012,.88,.005);c.lineTo(1.014,.211);c.quadraticCurveTo(.5,.236,-.014,.211);c.closePath();c.fill();c.stroke();
+ const lip=c.createLinearGradient(0,.21,0,.275);lip.addColorStop(0,'#768df6');lip.addColorStop(.25,'#536ee5');lip.addColorStop(1,'#2b46b4');c.fillStyle=lip;c.strokeStyle='#243d9f';c.lineWidth=.008;
+ c.beginPath();c.moveTo(-.014,.211);c.quadraticCurveTo(.5,.229,1.014,.211);c.lineTo(1.014,.264);c.quadraticCurveTo(.5,.285,-.014,.264);c.closePath();c.fill();c.stroke();
+ c.strokeStyle='#b4c2ff';c.lineWidth=.007;c.beginPath();c.moveTo(.012,.218);c.quadraticCurveTo(.5,.235,.988,.218);c.stroke();c.restore();return h;
+};
+drawPoolIcons();syncCarry();
+// Keep every original token in its group until the student explicitly returns it.
+function partitionTokens(tokens,n){const groups=Array.from({length:n},()=>[]);for(const type of ['x','unit'])for(const sign of [1,-1]){const matching=tokens.filter(t=>t.type===type&&t.sign===sign);matching.forEach((t,i)=>groups[i%n].push(t))}return groups}
+function choosePhysicalGroup(index){const g=physicalGroups;if(!g||g.phase!=='choose')return;g.keep=index;for(const b of $('groupChoices').children)b.setAttribute('aria-pressed',Number(b.dataset.index)===index);$('groupReturn').disabled=false;$('groupInstruction').textContent='Keep group '+(index+1)+' on BOTH pans. The other '+(g.n-1)+(g.n===2?' group is':' groups are')+' marked to return on each side.';message('Both pans keep the same fraction: 1/'+g.n+'.')}
+animateGroups=function(before,after,n,label){
+ if(n<2){sides=after;commit(before,label);return}if($('target').value!=='both'){animateOperation(before,after,[$('target').value==='left'?0:1],'÷ '+n,label);return}
+ closeQuantity();held=0;selected.clear();drag=null;ghost?.remove();ghost=null;physicalGroups={before,after,n,label,groups:before.map(a=>partitionTokens(a,n)),start:performance.now(),phase:'choose',keep:null,origins:structuredClone(hit)};busy=true;groupActions.hidden=false;$('groupChoices').replaceChildren(...Array.from({length:n},(_,i)=>{const b=document.createElement('button');b.textContent='Keep group '+(i+1);b.dataset.index=i;b.setAttribute('aria-pressed','false');b.onclick=()=>choosePhysicalGroup(i);return b}));$('groupReturn').disabled=true;$('groupInstruction').textContent='Each pan is split into '+n+' equal groups. Choose one group to keep on BOTH pans.';update();groupActions.focus();message('The full amounts remain on the pans. Choose a group before returning anything.');
+};
+$('groupCancel').onclick=()=>{if(!physicalGroups||physicalGroups.phase!=='choose')return;physicalGroups=null;groupHits=[];busy=false;groupActions.hidden=true;update();message('Split cancelled. All objects remain on their pans.')};
+$('groupReturn').onclick=()=>{const g=physicalGroups;if(!g||g.keep===null||g.phase!=='choose')return;g.phase='return';g.returnStart=performance.now();$('groupReturn').disabled=true;$('groupCancel').disabled=true;for(const b of $('groupChoices').children)b.disabled=true;$('groupInstruction').textContent='Returning the marked groups from BOTH pans. One equal group stays on each.';const finish=()=>{if(physicalGroups!==g)return;sides=g.groups.map(a=>a[g.keep]);physicalGroups=null;groupHits=[];busy=false;groupActions.hidden=true;$('groupCancel').disabled=false;commit(g.before,g.label+' Keep 1 of '+g.n+' groups on each pan; return the others as singles.');};setTimeout(finish,reduced()?0:950)};
+const unsplitLoad=drawLoad;
+drawLoad=function(a,x,y,panW,side){
+ const g=physicalGroups;if(!g){unsplitLoad(a,x,y,panW,side);return}if(side===0)groupHits=[];const cols=Math.min(g.n,3),rows=Math.ceil(g.n/cols),cellW=(panW-12)/cols,gap=10,cellH=Math.min(115,(y-30)/rows),spread=reduced()?1:Math.min(1,(performance.now()-g.start)/600),ease=spread*spread*(3-2*spread);const ret=g.phase==='return'?(reduced()?1:Math.min(1,(performance.now()-g.returnStart)/900)):0;
+ for(let i=0;i<g.n;i++){
+  const col=i%cols,row=Math.floor(i/cols),gx=x+(col-(cols-1)/2)*cellW,gy=y-row*cellH,marked=g.keep!==null&&i!==g.keep,box={x:gx-cellW/2+gap/2,y:gy-cellH+8,w:cellW-gap,h:cellH-3,index:i,side};groupHits.push(box);ctx.save();ctx.globalAlpha=spread*(marked?1-ret:1);ctx.fillStyle=marked?'#ffe8e3a0':g.keep===i?'#e3f1e9b0':'#e7effb80';ctx.strokeStyle=marked?'#c37d6b':g.keep===i?'#528769':'#8ca8ca';ctx.lineWidth=marked||g.keep===i?2:1;ctx.setLineDash(marked?[5,4]:[]);round(box.x,box.y,box.w,box.h,10);ctx.fill();ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=marked?'#984a38':'#35577b';ctx.textAlign='center';ctx.font='600 '+Math.min(12,cellW/9)+'px system-ui';ctx.fillText((marked?'Return ':g.keep===i?'Keep ':'Group ')+(i+1),gx,box.y+16);ctx.restore();
+  // Compute the target arrangement offscreen, then interpolate each original object.
+  const first=hit.length;ctx.save();ctx.beginPath();ctx.rect(0,0,0,0);ctx.clip();unsplitLoad(g.groups[side][i],gx,gy-5,cellW-gap,side);ctx.restore();const targets=hit.splice(first);
+  for(const h of targets){const t=g.groups[side][i].find(t=>h.ids.includes(t.id));if(!t)continue;const origin=g.origins.find(o=>o.side===side&&o.ids.includes(t.id))||h;let px=origin.x+(h.x-origin.x)*ease,py=origin.y+(h.y-origin.y)*ease;let width=origin.w+(h.w-origin.w)*ease;if(marked&&ret){const dock=document.querySelector('.graphicdock').getBoundingClientRect(),r=canvas.getBoundingClientRect();const tx=dock.left+dock.width/2-r.left,ty=dock.top+dock.height/2-r.top;px+=(tx-px)*ret;py+=(ty-py)*ret;width*=1-ret*.6}const size=width/(t.type==='x'?61:t.sign>0?36:h.aggregate?29:23);drawObject(h.aggregate?{...t,n:h.ids.length}:t,px,py,size,marked?1-ret:1);}
+ }
+};
+const legacyCanvasKey=canvas.onkeydown;canvas.onkeydown=e=>{if(physicalGroups){if(e.key==='Escape')$('groupCancel').click();return}legacyCanvasKey(e)};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeQuantity();stopObjectGesture();if(physicalGroups)$('groupCancel').click()}});
+window.addEventListener('blur',()=>{stopObjectGesture();quantityDragging=false;closeQuantity()});document.addEventListener('visibilitychange',()=>{if(document.hidden){stopObjectGesture();quantityDragging=false;closeQuantity()}});
+const interactionUpdate=update;update=function(){interactionUpdate();$('carry').disabled=busy;};
+document.querySelector('.gesturehint').textContent='Click to add one · Right-click to remove one · Hold to choose how many, then drag';
+simpleHelp.innerHTML='<h2>Move the objects</h2><p><b>Add:</b> click a tray object to collect one, then click a pan. Dragging directly from the tray also works. Click an object on a pan to add one more of that kind.</p><p><b>Remove:</b> right-click an object on a pan to return one, or drag it off. In the tray, right-click to return one held object.</p><p><b>Choose a quantity:</b> hold a tray or pan object until “How many?” appears. Enter the number, then drag the blue quantity button. Objects returned to the tray become singles.</p><p><b>Divide:</b> choose Equal groups and a number. The objects separate into that many groups on each pan. Choose a group to keep on both sides; the others are marked to return. Click Return marked groups to finish. Cancel split leaves all objects in place.</p><p><b>Cancel opposites:</b> drag a balloon onto a weight on the same pan. Undo restores the previous move. Keyboard selection and operations are in Options → Keyboard controls.</p><button id="closeInteractionHelp">Got it</button>';$('closeInteractionHelp').onclick=()=>simpleHelp.close();
+document.title='Equation Balance · v2.7.2';document.querySelector('header small').textContent='BALANCE STUDIO · v2.7.2';canvas.setAttribute('aria-label','Interactive balance. Click an object to add one, right-click to remove one, hold to choose a quantity. Keyboard controls are in Options.');update();
+
 </script></body></html>
